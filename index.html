@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Magazine HTTP Downloader</title>
+  <style>
+    body { font-family: Segoe UI, Arial, sans-serif; margin: 24px; line-height: 1.4; }
+    .controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-bottom: 12px; }
+    .field { display: flex; flex-direction: column; gap: 6px; min-width: 260px; }
+    label { font-size: 13px; color: #333; }
+    input { padding: 8px 10px; font-size: 14px; border: 1px solid #c9c9c9; border-radius: 6px; }
+    .error { min-height: 16px; color: #b42318; font-size: 12px; }
+    button { padding: 10px 14px; font-size: 14px; cursor: pointer; border: 1px solid #c9c9c9; border-radius: 6px; background: #fff; }
+    #log { margin-top: 16px; white-space: pre-wrap; background: #f6f8fa; padding: 12px; border-radius: 8px; }
+    .muted { color: #666; }
+  </style>
+</head>
+<body>
+  <h1>Magazine Downloader (HTTP Request)</h1>
+  <p class="muted">Enter the file/article ID and total pages, then pick a folder to save images.</p>
+
+  <div class="controls">
+    <div class="field">
+      <label for="fileIdInput">File / Article ID</label>
+      <input id="fileIdInput" type="text" placeholder="e.g. 22m52026042900000000001001" />
+      <div id="fileIdError" class="error"></div>
+    </div>
+
+    <div class="field">
+      <label for="totalPagesInput">Total pages</label>
+      <input id="totalPagesInput" type="number" min="1" step="1" />
+      <div id="totalPagesError" class="error"></div>
+    </div>
+
+    <button id="startBtn">Pick folder & download</button>
+  </div>
+
+  <div id="log"></div>
+
+  <script>
+    const BASE_URL = "https://t.prcdn.co/img";
+    const START_PAGE = 1;
+
+    const logEl = document.getElementById("log");
+    const startBtn = document.getElementById("startBtn");
+    const fileIdInput = document.getElementById("fileIdInput");
+    const totalPagesInput = document.getElementById("totalPagesInput");
+    const fileIdError = document.getElementById("fileIdError");
+    const totalPagesError = document.getElementById("totalPagesError");
+
+    function log(message) {
+      logEl.textContent += message + "\n";
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function getExt(contentType) {
+      const ct = (contentType || "").toLowerCase();
+      if (ct.includes("png")) return "png";
+      if (ct.includes("webp")) return "webp";
+      if (ct.includes("jpeg") || ct.includes("jpg")) return "jpg";
+      return "jpg";
+    }
+
+    async function savePage(dirHandle, fileId, page) {
+      const url = `${BASE_URL}?file=${encodeURIComponent(fileId)}&page=${page}`;
+      const res = await fetch(url, { method: "GET", cache: "no-store" });
+
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} ${res.statusText}`);
+      }
+
+      const ext = getExt(res.headers.get("content-type"));
+      const fileName = `page_${String(page).padStart(2, "0")}.${ext}`;
+
+      const fileHandle = await dirHandle.getFileHandle(fileName, { create: true });
+      const writable = await fileHandle.createWritable();
+      await writable.write(await res.arrayBuffer());
+      await writable.close();
+
+      return fileName;
+    }
+
+    startBtn.addEventListener("click", async () => {
+      fileIdError.textContent = "";
+      totalPagesError.textContent = "";
+
+      if (!window.showDirectoryPicker) {
+        log("[FAIL] Your browser does not support File System Access API.");
+        log("Use the PowerShell fallback: download_magazine.ps1");
+        return;
+      }
+
+      const fileId = fileIdInput.value.trim();
+      const totalPagesRaw = totalPagesInput.value.trim();
+      const totalPages = Number.parseInt(totalPagesRaw, 10);
+      let hasError = false;
+
+      if (!fileId) {
+        fileIdError.textContent = "Please enter a file/article ID.";
+        hasError = true;
+      }
+
+      if (!totalPagesRaw) {
+        totalPagesError.textContent = "Please enter total pages.";
+        hasError = true;
+      } else if (!Number.isInteger(totalPages) || totalPages < 1) {
+        totalPagesError.textContent = "Total pages must be a whole number >= 1.";
+        hasError = true;
+      }
+
+      if (hasError) {
+        if (!fileId) {
+          fileIdInput.focus();
+        } else {
+          totalPagesInput.focus();
+        }
+        return;
+      }
+
+      startBtn.disabled = true;
+      logEl.textContent = "";
+
+      try {
+        const dirHandle = await window.showDirectoryPicker({ mode: "readwrite" });
+
+        for (let page = START_PAGE; page <= totalPages; page++) {
+          try {
+            const fileName = await savePage(dirHandle, fileId, page);
+            log(`[OK] Page ${String(page).padStart(2, "0")} -> ${fileName}`);
+          } catch (err) {
+            log(`[FAIL] Page ${String(page).padStart(2, "0")}: ${err.message}`);
+            if (String(err.message || "").toLowerCase().includes("failed to fetch")) {
+              log("Hint: this is usually CORS/network. If this persists, run download_magazine.ps1 instead.");
+            }
+          }
+        }
+
+        log("Done.");
+      } catch (err) {
+        log(`[STOPPED] ${err.message}`);
+      } finally {
+        startBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
